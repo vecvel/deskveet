@@ -33,7 +33,7 @@ export interface ScanMeta {
   v: number; root: string; scanned_at: number; duration_ms: number; files: number; bytes: number;
   dirs: number; denied_n: number; protected_n: number; denied: string[]; fda: boolean | null;
 }
-export interface ScanProgress { root: string; files: number; bytes: number; dirs: number; reused: number; current: string }
+export interface ScanProgress { root: string; files: number; bytes: number; dirs: number; current: string }
 export interface ScanDone { root: string; cancelled: boolean; error: string | null; meta: ScanMeta | null }
 export interface ScanStatus { home: string; running: ScanProgress | null; loaded: ScanMeta | null }
 export type RowKind = "dir" | "file" | "small_dirs" | "small_files";
@@ -127,7 +127,7 @@ export const api = {
   quickLook: (path: string) => call<void>("quick_look", { path }),
   openFda: () => call<void>("open_fda_settings"),
   pickFolder: () => call<string | null>("pick_folder"),
-  scanStart: (root: string, full: boolean) => call<void>("scan_start", { root, full }),
+  scanStart: (root: string) => call<void>("scan_start", { root }),
   scanCancel: () => call<void>("scan_cancel"),
   scanStatus: () => call<ScanStatus>("scan_status"),
   scanLoadCached: (root: string) => call<ScanMeta | null>("scan_load_cached", { root }),

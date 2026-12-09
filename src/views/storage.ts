@@ -60,12 +60,12 @@ export function storageView(): View {
     catch (e) { toast(String(e), true); if (path !== root) await load(root); }
   }
 
-  async function start(full: boolean) {
+  async function start() {
     if (scanning()) return;
     try {
-      progress = { root, files: 0, bytes: 0, dirs: 0, reused: 0, current: "" };
+      progress = { root, files: 0, bytes: 0, dirs: 0, current: "" };
       render();
-      await api.scanStart(root, full);
+      await api.scanStart(root);
     } catch (e) { progress = null; toast(String(e), true); render(); }
   }
 
@@ -104,7 +104,7 @@ export function storageView(): View {
     root = p; meta = null; data = null; cwd = "";
     const cached = await api.scanLoadCached(p);
     if (cached) { meta = cached; root = cached.root; await load(root); render(); }
-    else { render(); void start(false); }
+    else { render(); void start(); }
   }
 
   // ── rendering ──
@@ -301,8 +301,7 @@ export function storageView(): View {
         h("div", {}, h("h2", { text: "Scanning" }), h("div", { class: "big" }, num(p.files), h("small", { text: `files · ${bv} ${bu}` }))),
         h("button", { class: "btn", text: "Cancel", onclick: () => void api.scanCancel() })),
       h("div", { class: "bar" }, h("i", { class: "c-used indet" })),
-      h("div", { class: "muted ell", title: p.current, text: p.current ? tilde(p.current) : "Starting…" }),
-      p.reused ? h("div", { class: "muted", text: `Re-using ${num(p.reused)} unchanged folders from the last scan` }) : null);
+      h("div", { class: "muted ell", title: p.current, text: p.current ? tilde(p.current) : "Starting…" }));
   }
 
   function empty() {
@@ -310,7 +309,7 @@ export function storageView(): View {
       h("h2", { text: "Find out what is using your disk" }),
       h("p", { class: "muted", text: `Deskveet will read file sizes in ${root === env.home ? "your home folder" : tilde(root)}. Nothing leaves your Mac and nothing is changed.` }),
       h("div", { class: "row center mt-3" },
-        h("button", { class: "btn primary", text: "Scan now", onclick: () => void start(false) }),
+        h("button", { class: "btn primary", text: "Scan now", onclick: () => void start() }),
         h("button", { class: "btn", text: "Choose another folder…", onclick: () => void choose() })));
   }
 
@@ -325,7 +324,7 @@ export function storageView(): View {
     if (fda.get() === "granted") {
       return h("div", { class: "banner info" },
         h("span", { text: `Full Disk Access is on. Rescan to include the ${folders} macOS blocked last time.` }),
-        h("button", { class: "btn sm", text: "Rescan", onclick: () => void start(false) }));
+        h("button", { class: "btn sm", text: "Rescan", onclick: () => void start() }));
     }
     return h("div", { class: "banner fda" },
       h("span", { text: `macOS blocked ${folders}, so ${n === 1 ? "its" : "their"} size is missing from these totals. ${FDA_HELP}` }),
@@ -366,7 +365,7 @@ export function storageView(): View {
       sub.setAttribute("data-tauri-drag-region", "");
       head.append(
         h("button", { class: "btn", text: "Choose folder…", onclick: () => void choose() }),
-        h("button", { class: "btn primary", text: "Rescan", title: `${W.mod}R, hold ${isMac ? "\u21e7" : "Shift"} for a full re-scan`, onclick: (e: MouseEvent) => void start(e.shiftKey) }));
+        h("button", { class: "btn primary", text: "Rescan", title: `${W.mod}R`, onclick: () => void start() }));
       box = h("div", { class: "stack" });
       rootEl.append(head, box);
       void Promise.all([
@@ -382,7 +381,7 @@ export function storageView(): View {
     },
     unmount() { mounted = false; ro?.disconnect(); io?.disconnect(); unFda?.(); },
     find() { search?.focus(); search?.select(); },
-    refresh(full) { void start(!!full); },
+    refresh() { void start(); },
   };
 
   // Update only the numbers while scanning: no DOM rebuild per event.

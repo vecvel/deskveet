@@ -151,11 +151,10 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     let (menu, items) = build(app, Shape::default())?;
-    TrayIconBuilder::with_id(ID)
+    let builder = TrayIconBuilder::with_id(ID)
         // macOS tints the black template icon for the menu bar; Windows shows the colour app icon
         .icon(Image::from_bytes(if cfg!(target_os = "macos") { include_bytes!("../icons/tray.png") } else { include_bytes!("../icons/32x32.png") })?)
         .icon_as_template(true)
-        .tooltip("Deskveet")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, ev| on_menu(app, ev.id().as_ref()))
@@ -165,8 +164,12 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
                 let app = tray.app_handle().clone();
                 std::thread::spawn(move || refresh(&app));
             }
-        })
-        .build(app)?;
+        });
+    // Windows and Linux name a tray icon on hover. A Mac menu bar item has no tooltip: macOS would show "Deskveet"
+    // whenever the pointer rests on the icon after its menu closes, which looks like a stray popup.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.tooltip("Deskveet");
+    builder.build(app)?;
     *ITEMS.lock().unwrap() = Some(items);
     sync(app);
     let app = app.clone();

@@ -218,32 +218,28 @@ pub struct Ctx {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     pub dirs: AtomicU64,
-    pub reused: AtomicU64,
     pub denied_n: AtomicU64,
     /// EPERM (macOS privacy protection) — the case Full Disk Access fixes.
     pub protected_n: AtomicU64,
     pub denied: Mutex<Vec<String>>,
     pub current: Mutex<String>,
     pub idx: Option<IdxWriter>,
-    prev: Option<Prev>,
     root_dev: u64,
     opts: Opts,
 }
 
 impl Ctx {
-    pub fn new(cancel: Arc<AtomicBool>, prev: Option<Prev>, root_dev: u64, opts: Opts, idx: Option<IdxWriter>) -> Self {
+    pub fn new(cancel: Arc<AtomicBool>, root_dev: u64, opts: Opts, idx: Option<IdxWriter>) -> Self {
         Ctx {
             cancel,
             files: 0.into(),
             bytes: 0.into(),
             dirs: 0.into(),
-            reused: 0.into(),
             denied_n: 0.into(),
             protected_n: 0.into(),
             denied: Mutex::new(Vec::new()),
             current: Mutex::new(String::new()),
             idx,
-            prev,
             root_dev,
             opts,
         }
@@ -297,8 +293,10 @@ fn scan_dir(path: &Path, name: Box<str>, ctx: &Ctx) -> Option<Node> {
         }
     }
 
+    // Every file is measured on every scan. Reusing a folder's total when the folder's own modification time is
+    // unchanged undercounts: that time moves when files are added, removed or renamed, not when one is rewritten in
+    // place, and build tools (cargo, compilers, logs) rewrite the same files bigger all the time.
     let hash = fnv(path);
-    let reuse = ctx.prev.as_ref().and_then(|p| p.get(hash)).filter(|(r, _)| r.mtime == mtime_ns);
 
     let mut subdirs: Vec<(Box<str>, PathBuf)> = Vec::new();
     let mut own_bytes = 0u64;
@@ -308,7 +306,7 @@ fn scan_dir(path: &Path, name: Box<str>, ctx: &Ctx) -> Option<Node> {
         let Ok(ft) = entry.file_type() else { continue };
         if ft.is_dir() {
             subdirs.push((entry.file_name().to_string_lossy().into_owned().into_boxed_str(), entry.path()));
-        } else if ft.is_file() && reuse.is_none() {
+        } else if ft.is_file() {
             let Ok(m) = entry.metadata() else { continue };
             let size = meta::disk_bytes(&m);
             own_bytes += size;
@@ -324,12 +322,6 @@ fn scan_dir(path: &Path, name: Box<str>, ctx: &Ctx) -> Option<Node> {
                 }
             }
         }
-    }
-    if let Some((r, t)) = reuse {
-        own_bytes = r.bytes;
-        own_files = r.files as u64;
-        top = t.to_vec();
-        ctx.reused.fetch_add(1, Relaxed);
     }
     ctx.files.fetch_add(own_files, Relaxed);
     ctx.bytes.fetch_add(own_bytes, Relaxed);
@@ -609,9 +601,9 @@ mod tests {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, vec![7u8; bytes]).unwrap();
     }
-    fn scan_with(root: &Path, prev: Option<Prev>, idx: Option<&Path>) -> (Option<Node>, Ctx) {
+    fn scan_with(root: &Path, idx: Option<&Path>) -> (Option<Node>, Ctx) {
         let w = idx.map(|p| IdxWriter::create(p).unwrap());
-        let ctx = Ctx::new(Arc::new(AtomicBool::new(false)), prev, dev_of(root).unwrap(), opts(), w);
+        let ctx = Ctx::new(Arc::new(AtomicBool::new(false)), dev_of(root).unwrap(), opts(), w);
         let tree = run(root, &ctx);
         if let Some(w) = &ctx.idx {
             w.finish(tree.is_some()).unwrap();
@@ -619,7 +611,7 @@ mod tests {
         (tree, ctx)
     }
     fn scan(root: &Path) -> (Option<Node>, Ctx) {
-        scan_with(root, None, None)
+        scan_with(root, None)
     }
     fn find_kid<'a>(n: &'a Node, name: &str) -> &'a Node {
         n.kids.iter().find(|k| &*k.name == name).unwrap_or_else(|| panic!("no kid {name}"))
@@ -694,7 +686,7 @@ mod tests {
         write(&t.path().join("a/b.bin"), 100_000);
         let idx = out.path().join("x.idx");
         let w = IdxWriter::create(&idx).unwrap();
-        let ctx = Ctx::new(Arc::new(AtomicBool::new(true)), None, dev_of(t.path()).unwrap(), opts(), Some(w));
+        let ctx = Ctx::new(Arc::new(AtomicBool::new(true)), dev_of(t.path()).unwrap(), opts(), Some(w));
         let tree = run(t.path(), &ctx);
         ctx.idx.as_ref().unwrap().finish(tree.is_some()).unwrap();
         assert!(tree.is_none());
@@ -702,29 +694,20 @@ mod tests {
     }
 
     #[test]
-    fn incremental_rescan_reuses_unchanged_dirs_and_sees_changes() {
+    fn rescan_counts_files_rewritten_in_place() {
+        // A build rewrites the same file bigger; the folder's modification time does not change.
         let t = tempdir().unwrap();
-        let out = tempdir().unwrap();
-        write(&t.path().join("a/one.bin"), 200_000);
-        write(&t.path().join("b/two.bin"), 200_000);
-        let idx = out.path().join("i.idx");
-        let first = scan_with(t.path(), None, Some(&idx)).0.unwrap();
-
-        let prev = read_index(&idx).unwrap();
-        assert_eq!(prev.len(), 2);
-        let idx2 = out.path().join("i2.idx");
-        let (t2, ctx2) = scan_with(t.path(), Some(prev), Some(&idx2));
-        assert_eq!(t2.unwrap().size, first.size);
-        assert!(ctx2.reused.load(Relaxed) >= 2, "reused {}", ctx2.reused.load(Relaxed));
-
-        // Adding a file bumps the directory mtime, so only that directory is re-statted.
+        write(&t.path().join("target/debug/deps/libapp.rlib"), 100_000);
+        write(&t.path().join("other/keep.bin"), 100_000);
+        let first = scan(t.path()).0.unwrap();
+        let deps = t.path().join("target/debug/deps");
+        let before = fs::metadata(&deps).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        write(&t.path().join("a/three.bin"), 300_000);
-        let (t3, ctx3) = scan_with(t.path(), read_index(&idx2), None);
-        let t3 = t3.unwrap();
-        assert!(t3.size >= first.size + 300_000);
-        assert_eq!(find_kid(&t3, "a").files, 2);
-        assert!(ctx3.reused.load(Relaxed) >= 1);
+        fs::write(deps.join("libapp.rlib"), vec![7u8; 5_000_000]).unwrap();
+        assert_eq!(fs::metadata(&deps).unwrap().modified().unwrap(), before, "the folder looks unchanged");
+        let again = scan(t.path()).0.unwrap();
+        assert!(again.size >= first.size + 4_800_000, "rewritten file counted: {} -> {}", first.size, again.size);
+        assert!(find_kid(&again, "target").size >= 5_000_000);
     }
 
     #[test]
@@ -734,7 +717,7 @@ mod tests {
         write(&t.path().join("d/x.bin"), 150_000);
         write(&t.path().join("d/y.bin"), 250_000);
         let idx = out.path().join("t.idx");
-        scan_with(t.path(), None, Some(&idx));
+        scan_with(t.path(), Some(&idx));
         let prev = read_index(&idx).unwrap();
         let (_, top) = prev.get(fnv(&t.path().join("d"))).unwrap();
         let mut names: Vec<&str> = top.iter().map(|f| &*f.name).collect();
@@ -751,7 +734,7 @@ mod tests {
         let root = tempdir().unwrap();
         write(&root.path().join("d/x.bin"), 150_000);
         let idx = idx_path(cache.path(), root.path());
-        let (tree, ctx) = scan_with(root.path(), None, Some(&idx));
+        let (tree, ctx) = scan_with(root.path(), Some(&idx));
         let tree = tree.unwrap();
         let meta = meta_for(root.path(), &ctx, &tree, 5);
         save_tree(cache.path(), root.path(), &meta, &tree).unwrap();

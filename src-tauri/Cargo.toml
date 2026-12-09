@@ -1,6 +1,6 @@
 [package]
 name = "deskveet"
-version = "1.0.1"
+version = "1.0.2"
 description = "Light, fast, privacy-first disk & system cleanup"
 edition = "2021"
 rust-version = "1.85"

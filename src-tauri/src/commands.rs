@@ -200,7 +200,6 @@ pub struct Progress {
     pub files: u64,
     pub bytes: u64,
     pub dirs: u64,
-    pub reused: u64,
     pub current: String,
 }
 
@@ -225,13 +224,12 @@ fn progress_of(r: &Running) -> Progress {
         files: r.ctx.files.load(Relaxed),
         bytes: r.ctx.bytes.load(Relaxed),
         dirs: r.ctx.dirs.load(Relaxed),
-        reused: r.ctx.reused.load(Relaxed),
         current: r.ctx.current.lock().map(|c| c.clone()).unwrap_or_default(),
     }
 }
 
 #[tauri::command(async)]
-pub fn scan_start(app: AppHandle, state: State<'_, AppState>, root: String, full: bool) -> Result<(), String> {
+pub fn scan_start(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<(), String> {
     let root = crate::safety::canon(Path::new(&root)).map_err(|_| "That folder does not exist.".to_string())?;
     if !root.is_dir() {
         return Err("Pick a folder, not a file.".into());
@@ -242,10 +240,9 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, root: String, full
         return Err("A scan is already running.".into());
     }
     let cache = platform::cache_dir();
-    let prev = if full { None } else { scan::load_prev_index(&cache, &root, scan::now_secs()) };
     let writer = scan::IdxWriter::create(&scan::idx_path(&cache, &root)).ok(); // cache is best-effort
     let cancel = Arc::new(AtomicBool::new(false));
-    let ctx = Arc::new(Ctx::new(cancel.clone(), prev, root_dev, Opts::default(), writer));
+    let ctx = Arc::new(Ctx::new(cancel.clone(), root_dev, Opts::default(), writer));
     let run = Arc::new(Running { root: root.to_string_lossy().into_owned(), cancel, ctx: ctx.clone() });
     *running = Some(run.clone());
     drop(running);
@@ -1747,7 +1744,7 @@ mod tests {
                 std::fs::write(root.join(dir).join(format!("f{i}")), &mb).unwrap();
             }
         }
-        let ctx = Ctx::new(Arc::new(AtomicBool::new(false)), None, scan::dev_of(&root).unwrap(), Opts { keep_min: 1 << 19, top_n: 8, threads: 2 }, None);
+        let ctx = Ctx::new(Arc::new(AtomicBool::new(false)), scan::dev_of(&root).unwrap(), Opts { keep_min: 1 << 19, top_n: 8, threads: 2 }, None);
         let tree = scan::run(&root, &ctx).unwrap();
         let meta = scan::meta_for(&root, &ctx, &tree, 0);
         let mut l = Loaded { root: root.clone(), meta, tree };
