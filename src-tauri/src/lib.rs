@@ -61,6 +61,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updater::update_status,
+            updater::update_check,
+            updater::update_restart,
             commands::overview,
             commands::processes,
             commands::quit_process,

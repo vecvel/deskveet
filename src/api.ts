@@ -118,6 +118,18 @@ export interface QuitResult { pid: number; ok: boolean; error: string | null }
 
 const call = <T>(cmd: string, args?: Record<string, unknown>) => window.__TAURI__.core.invoke<T>(cmd, args);
 
+/** What Settings shows about updates (src-tauri/src/updater.rs). */
+export interface UpdateStatus {
+  current: string;
+  state: "never" | "checking" | "up_to_date" | "ready" | "available" | "failed";
+  checked_at: number;
+  version: string | null;
+  error: string | null;
+  supported: boolean;
+  auto: boolean;
+  log: string;
+}
+
 export const api = {
   overview: () => call<Overview>("overview"),
   processes: (query: { sort: "mem" | "cpu"; limit: number; query: string }) => call<ProcList>("processes", { query }),
@@ -150,6 +162,9 @@ export const api = {
   artifactState: () => call<ArtifactState>("artifact_state"),
   artifactScan: (roots: string[]) => call<void>("artifact_scan", { roots }),
   about: () => call<About>("about"),
+  updateStatus: () => call<UpdateStatus>("update_status"),
+  updateCheck: () => call<UpdateStatus>("update_check"),
+  updateRestart: () => call<void>("update_restart"),
   appsList: () => call<AppRow[]>("apps_list"),
   appsQuit: (targets: { pid: number; bundle_id: string }[], force: boolean) => call<QuitResult[]>("apps_quit", { targets, force }),
   appsInstalled: () => call<InstalledApp[]>("apps_installed"),

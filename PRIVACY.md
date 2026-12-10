@@ -1,17 +1,18 @@
 # Privacy policy
 
-Last updated 1 November 2026.
+Last updated 10 December 2026.
 
 Deskveet does not collect, send or share any data. It has no analytics, no crash reporting and no accounts, and
 its window's content security policy blocks every network connection. Nothing you do in the app leaves your computer.
 
 ## Updates
 
-Deskveet's only connection is to GitHub, to keep itself up to date. Soon after it starts and then once a day it
-downloads a small file from `github.com/vecvel/deskveet/releases` that names the latest version, and when there is
+Deskveet's only connection is to GitHub, to keep itself up to date. Soon after it starts and then once a day (within
+the hour when a check fails, for example while offline), and when you click Check now in Settings, it downloads a small file from `github.com/vecvel/deskveet/releases` that names the latest version, and when there is
 a newer one it downloads that too. The request carries nothing about you, your files or how you use the app; as
 with any download, GitHub sees your IP address. Every update is checked against Deskveet's signature before it is
-used. You can turn automatic updates off in Settings → Privacy, and then Deskveet makes no connection at all.
+used. You can turn automatic updates off in Settings → Privacy, and then Deskveet makes no connection unless you
+click Check now.
 
 ## What stays on your computer
 
@@ -21,7 +22,7 @@ their contents to compare them; nothing about them is kept after the app quits. 
 
 | Where | What |
 |---|---|
-| `~/Library/Application Support/app.deskveet.desktop` | your settings, the undo log of what was moved to the Trash, the size history per rule, and any custom rules you add |
+| `~/Library/Application Support/app.deskveet.desktop` | your settings, the undo log of what was moved to the Trash, the size history per rule, any custom rules you add, and a short log of update checks (`updates.log`) |
 | `~/Library/Caches/app.deskveet.desktop` | the results of your last scans, so the next one is faster |
 
 On Windows the same files are in `%APPDATA%\app.deskveet.desktop` and `%LOCALAPPDATA%\app.deskveet.desktop\cache`

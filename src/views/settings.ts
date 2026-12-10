@@ -1,9 +1,9 @@
-import { api, About, Background, Draft, Location, RuleInfo, RuleResult, RuleState, RuleStatus, Tracking } from "../api";
+import { api, About, Background, Draft, Location, RuleInfo, RuleResult, RuleState, RuleStatus, Tracking, UpdateStatus } from "../api";
 import { openPreview } from "../preview";
 import { emptyDraft, openRuleEditor } from "../rule_editor";
 import { openTrack, scheduleText, sparkline, trackSummary } from "../track";
 import { chev, confirmDialog, h, toast } from "../dom";
-import { bytes, isLinux, isMac, isWindows, tilde, W } from "../fmt";
+import { ago, bytes, isLinux, isMac, isWindows, tilde, W } from "../fmt";
 import { store } from "../store";
 import { header, View } from "./types";
 
@@ -21,6 +21,8 @@ export const disabledRules = () => new Set(store.get<string[]>("rules.disabled",
 
 export function settingsView(): View {
   let about: About | null = null;
+  let upd: UpdateStatus | null = null;
+  let updChecking = false;
   let rules: RuleInfo[] = [];
   let status = new Map<string, RuleStatus>();
   let scanned = new Map<string, RuleResult>();
@@ -199,6 +201,35 @@ export function settingsView(): View {
     return sw;
   }
 
+  /** The line under "Check for updates": when it last looked and what happened. */
+  function updateText(u: UpdateStatus | null): string {
+    if (!u) return "\u2026";
+    if (updChecking || u.state === "checking") return "Checking GitHub for a new version\u2026";
+    const when = u.checked_at ? ` Checked ${ago(u.checked_at)}.` : "";
+    switch (u.state) {
+      case "up_to_date": return `Deskveet ${u.current} is the latest version.${when}`;
+      case "ready": return isWindows
+        ? `Deskveet ${u.version} is downloaded. It installs when Deskveet quits, or now with Install and restart.`
+        : `Deskveet ${u.version} is installed. It opens the next time you start Deskveet, or now with Restart.`;
+      case "available": return `Deskveet ${u.version} is available.${when} This copy does not update itself: download the new version from github.com/vecvel/deskveet/releases${isLinux ? " or update it with your package manager" : ""}.`;
+      case "failed": return `The last check failed${u.checked_at ? ` ${ago(u.checked_at)}` : ""}: ${u.error}.${u.auto && u.supported ? " Deskveet tries again within the hour." : ""}`;
+      default: return u.auto && u.supported ? "Not checked yet. Deskveet checks 30 seconds after it starts, then once a day." : `You are on Deskveet ${u.current}.`;
+    }
+  }
+
+  function updateControls(u: UpdateStatus | null): Node {
+    const box = h("div", { class: "row gap-2" });
+    if (u?.state === "ready") {
+      box.append(h("button", { class: "btn primary", text: isWindows ? "Install and restart" : "Restart", onclick: () => void api.updateRestart().catch((e) => toast(String(e), true)) }));
+    }
+    box.append(h("button", { class: "btn", text: updChecking ? "Checking\u2026" : "Check now", disabled: updChecking, onclick: async () => {
+      updChecking = true; render();
+      try { upd = await api.updateCheck(); } catch (e) { toast(String(e), true); }
+      updChecking = false; render();
+    } }));
+    return box;
+  }
+
   function render() {
     const theme = store.get<Theme>("theme", "system");
     const rel = releaseSeconds();
@@ -230,6 +261,7 @@ export function settingsView(): View {
         h("p", { class: "facts" }, "Deskveet works offline. Its only connection is to GitHub, to check for a new version of Deskveet and download it; nothing about you or your files is sent. It has no telemetry and no accounts, and the window\u2019s content security policy forbids every network connection. Cleanup tools you choose to run (for example brew or npm) are separate programs and behave as they always do."),
         row("Automatic updates", "Checks GitHub for a new version once a day and downloads it in the background. Each download is checked against Deskveet\u2019s signature, and the new version is used the next time Deskveet starts.",
           updatesSwitch()),
+        row("Check for updates", updateText(upd), updateControls(upd)),
         about ? h("p", { class: "muted small", text: `Version ${about.version} · rules ${about.rules_version}` }) : null),
     );
   }
@@ -240,6 +272,7 @@ export function settingsView(): View {
       root.append(header("Settings"), box);
       render();
       void api.about().then((a) => { about = a; render(); }).catch(() => {});
+      void api.updateStatus().then((u) => { upd = u; render(); }).catch(() => {});
       void loadRules();
       void api.backgroundGet().then((b) => { bg = b; render(); }).catch(() => {});
     },
