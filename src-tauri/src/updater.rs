@@ -179,10 +179,16 @@ pub fn update_status(app: AppHandle) -> Status {
     status(&app)
 }
 
+/// Run on a plain thread of its own. A check uses `block_on`, which panics (and so aborts the app) when called
+/// from a thread of the async runtime, and that is where Tauri runs commands.
+fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    std::thread::spawn(f).join().map_err(|_| "The update check stopped unexpectedly".to_string())
+}
+
 /// "Check now" in Settings: works whether automatic updates are on or off.
 #[tauri::command(async)]
-pub fn update_check(app: AppHandle) -> Status {
-    check_now(&app)
+pub fn update_check(app: AppHandle) -> Result<Status, String> {
+    off_runtime(move || check_now(&app))
 }
 
 /// "Restart now": open the new version. macOS and Linux already have it on disk; on Windows this runs the
@@ -191,7 +197,10 @@ pub fn update_check(app: AppHandle) -> Status {
 pub fn update_restart(app: AppHandle) -> Result<(), String> {
     log("restart to update");
     #[cfg(windows)]
-    win::install_now(&app)?;
+    {
+        let a = app.clone();
+        off_runtime(move || win::install_now(&a))??;
+    }
     app.restart()
 }
 
@@ -273,5 +282,17 @@ mod win {
         if enabled(app) {
             let _ = install(app, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::off_runtime;
+
+    #[test]
+    fn a_check_started_from_a_command_does_not_block_on_inside_the_runtime() {
+        // Commands run on the async runtime; calling block_on there panics. off_runtime moves it to a plain thread.
+        let got = tauri::async_runtime::block_on(async { off_runtime(|| tauri::async_runtime::block_on(async { 7 })) });
+        assert_eq!(got, Ok(7));
     }
 }
